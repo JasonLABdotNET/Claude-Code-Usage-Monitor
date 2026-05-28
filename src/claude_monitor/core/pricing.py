@@ -26,24 +26,52 @@ class PricingCalculator:
     - Backward compatible with both APIs
     """
 
+    # Prices in USD per 1M tokens, sourced from
+    # https://platform.claude.com/docs/en/about-claude/pricing
+    # cache_creation = 5-minute cache write (1.25x input)
+    # cache_read     = cache hit / refresh (0.1x input)
     FALLBACK_PRICING: Dict[str, Dict[str, float]] = {
+        # Current Opus tier (Opus 4.5 / 4.6 / 4.7) — used as the generic
+        # "opus" fallback since these are the active models.
         "opus": {
-            "input": 15.0,
-            "output": 75.0,
-            "cache_creation": 18.75,
-            "cache_read": 1.5,
+            "input": 5.0,
+            "output": 25.0,
+            "cache_creation": 6.25,
+            "cache_read": 0.50,
         },
+        # Sonnet pricing has held steady across 3.5 / 4 / 4.5 / 4.6.
         "sonnet": {
             "input": 3.0,
             "output": 15.0,
             "cache_creation": 3.75,
-            "cache_read": 0.3,
+            "cache_read": 0.30,
         },
+        # Current Haiku tier (Haiku 4.5).
         "haiku": {
+            "input": 1.0,
+            "output": 5.0,
+            "cache_creation": 1.25,
+            "cache_read": 0.10,
+        },
+        # Legacy Opus tier (Opus 3, 4, 4.1) — explicit-only, never the fallback.
+        "opus_legacy": {
+            "input": 15.0,
+            "output": 75.0,
+            "cache_creation": 18.75,
+            "cache_read": 1.50,
+        },
+        # Legacy Haiku tiers.
+        "haiku_3": {
             "input": 0.25,
             "output": 1.25,
-            "cache_creation": 0.3,
+            "cache_creation": 0.30,
             "cache_read": 0.03,
+        },
+        "haiku_3_5": {
+            "input": 0.80,
+            "output": 4.0,
+            "cache_creation": 1.0,
+            "cache_read": 0.08,
         },
     }
 
@@ -58,13 +86,25 @@ class PricingCalculator:
         """
         # Use fallback pricing if no custom pricing provided
         self.pricing: Dict[str, Dict[str, float]] = custom_pricing or {
-            "claude-3-opus": self.FALLBACK_PRICING["opus"],
+            # Claude 3 family (mostly retired, kept for historical data)
+            "claude-3-opus": self.FALLBACK_PRICING["opus_legacy"],
             "claude-3-sonnet": self.FALLBACK_PRICING["sonnet"],
-            "claude-3-haiku": self.FALLBACK_PRICING["haiku"],
+            "claude-3-haiku": self.FALLBACK_PRICING["haiku_3"],
             "claude-3-5-sonnet": self.FALLBACK_PRICING["sonnet"],
-            "claude-3-5-haiku": self.FALLBACK_PRICING["haiku"],
+            "claude-3-5-haiku": self.FALLBACK_PRICING["haiku_3_5"],
+            # Claude 4 family — Opus 4 / 4.1 stayed on the old $15/$75 tier;
+            # Opus 4.5 dropped to $5/$25 and 4.6 / 4.7 kept that rate.
+            "claude-opus-4-20250514": self.FALLBACK_PRICING["opus_legacy"],
+            "claude-opus-4-1-20250805": self.FALLBACK_PRICING["opus_legacy"],
+            "claude-opus-4-5": self.FALLBACK_PRICING["opus"],
+            "claude-opus-4-6": self.FALLBACK_PRICING["opus"],
+            "claude-opus-4-7": self.FALLBACK_PRICING["opus"],
+            # Sonnet 4.x all share the standard sonnet tier.
             "claude-sonnet-4-20250514": self.FALLBACK_PRICING["sonnet"],
-            "claude-opus-4-20250514": self.FALLBACK_PRICING["opus"],
+            "claude-sonnet-4-5": self.FALLBACK_PRICING["sonnet"],
+            "claude-sonnet-4-6": self.FALLBACK_PRICING["sonnet"],
+            # Haiku 4.5
+            "claude-haiku-4-5": self.FALLBACK_PRICING["haiku"],
         }
         self._cost_cache: Dict[str, float] = {}
 
@@ -176,10 +216,18 @@ class PricingCalculator:
         # Fallback to hardcoded pricing based on model type
         model_lower = model.lower()
         if "opus" in model_lower:
+            # Opus 4 (no minor) and Opus 4.1 keep the legacy $15/$75 tier.
+            # Opus 4.5+ and all 3.x map to the current $5/$25 tier.
+            if "opus-4-1" in model_lower or "opus-4-20" in model_lower:
+                return self.FALLBACK_PRICING["opus_legacy"]
             return self.FALLBACK_PRICING["opus"]
         if "haiku" in model_lower:
+            if "haiku-3-5" in model_lower or "haiku-3.5" in model_lower:
+                return self.FALLBACK_PRICING["haiku_3_5"]
+            if "haiku-3" in model_lower:
+                return self.FALLBACK_PRICING["haiku_3"]
             return self.FALLBACK_PRICING["haiku"]
-        # Default to Sonnet pricing
+        # Default to Sonnet pricing (rates have been stable across 3.5 / 4.x)
         return self.FALLBACK_PRICING["sonnet"]
 
     def calculate_cost_for_entry(
